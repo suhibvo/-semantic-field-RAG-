@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Semantic Field — Sentence Embedding Visualizer</title>
+<style>
+  :root{
+    --paper: #f6f5f1;
+    --ink: #1c2321;
+    --grid: #d8d6cd;
+    --accent: #2f5d5a;   /* deep teal */
+    --accent-2: #b3552b; /* burnt clay for contrast points */
+    --muted: #6b6a63;
+    --mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+    --serif: 'Iowan Old Style', 'Georgia', serif;
+  }
+  *{ box-sizing: border-box; }
+  body{
+    margin:0; background:var(--paper); color:var(--ink);
+    font-family: var(--mono);
+    min-height:100vh;
+  }
+  .wrap{ max-width: 980px; margin: 0 auto; padding: 40px 24px 80px; }
+  header{ margin-bottom: 28px; border-bottom: 1px solid var(--grid); padding-bottom: 20px; }
+  header .eyebrow{
+    font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--accent); margin: 0 0 6px;
+  }
+  h1{
+    font-family: var(--serif); font-weight: 500; font-size: 30px;
+    margin: 0 0 8px; letter-spacing: -0.01em;
+  }
+  header p{ margin:0; color: var(--muted); font-size: 13px; max-width: 62ch; line-height:1.5; }
+
+  .panel{
+    background: #fff; border: 1px solid var(--grid); border-radius: 3px;
+    padding: 20px; margin-bottom: 20px;
+  }
+  .row{ display:flex; gap:14px; flex-wrap: wrap; margin-bottom: 14px; }
+  .field{ flex: 1; min-width: 200px; }
+  label{ display:block; font-size: 11px; text-transform: uppercase; letter-spacing:.08em; color: var(--muted); margin-bottom:6px; }
+  input[type=text]{
+    width: 100%; padding: 9px 10px; font-family: var(--mono); font-size: 13px;
+    border: 1px solid var(--grid); border-radius: 2px; background: var(--paper);
+    color: var(--ink);
+  }
+  textarea{
+    width: 100%; min-height: 160px; padding: 12px; font-family: var(--mono);
+    font-size: 13.5px; line-height: 1.6; border: 1px solid var(--grid);
+    border-radius: 2px; resize: vertical; background: var(--paper); color: var(--ink);
+  }
+  input:focus, textarea:focus, button:focus{ outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  button{
+    font-family: var(--mono); font-size: 13px; letter-spacing:.03em;
+    background: var(--accent); color: #fff; border: none; padding: 11px 20px;
+    border-radius: 2px; cursor: pointer; text-transform: uppercase;
+  }
+  button:hover{ background: #24473f; }
+  button:disabled{ background: #9a9a92; cursor: progress; }
+
+  #status{ font-size: 12.5px; margin-top: 12px; min-height: 18px; color: var(--muted); }
+  #status.err{ color: #a3311a; }
+  #status.ok{ color: var(--accent); }
+
+  .plot-panel{ display:flex; gap: 20px; flex-wrap: wrap; align-items:flex-start; }
+  #plotHost{ flex: 1 1 500px; }
+  svg{ width: 100%; height: auto; border: 1px solid var(--grid); background: #fff; }
+  .legend{ flex: 1 1 260px; max-height: 420px; overflow-y:auto; font-size: 12.5px; }
+  .legend-item{ display:flex; gap:8px; padding: 6px 0; border-bottom: 1px dashed var(--grid); align-items:flex-start; }
+  .legend-dot{ width:10px; height:10px; border-radius:50%; flex-shrink:0; margin-top:3px; }
+  .legend-text{ line-height:1.4; color: var(--ink); }
+  .legend-idx{ color: var(--muted); margin-right: 4px; }
+
+  h2.section{
+    font-family: var(--serif); font-size: 17px; font-weight:500; margin: 0 0 14px;
+  }
+
+  table.sim{ width:100%; border-collapse: collapse; font-size: 12px; }
+  table.sim th, table.sim td{ border: 1px solid var(--grid); padding: 6px 8px; text-align:center; }
+  table.sim th{ background: var(--paper); color: var(--muted); font-weight:600; }
+  table.sim td.diag{ background: #eeeee6; color: var(--muted); }
+
+  footer{ margin-top: 28px; font-size: 11.5px; color: var(--muted); line-height:1.6; }
+  code{ background: #eeeee6; padding: 1px 5px; border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <p class="eyebrow">Local · Ollama-powered</p>
+    <h1>Semantic Field</h1>
+    <p>Enter a handful of short sentences, one per line. Each is embedded locally via Ollama, then projected onto two dimensions with PCA — sentences with related meaning should land closer together.</p>
+  </header>
+
+  <div class="panel">
+    <div class="row">
+      <div class="field">
+        <label for="endpoint">Ollama endpoint</label>
+        <input type="text" id="endpoint" value="http://localhost:11434">
+      </div>
+      <div class="field">
+        <label for="model">Embedding model</label>
+        <input type="text" id="model" value="nomic-embed-text">
+      </div>
+    </div>
+    <label for="sentences">Sentences (one per line)</label>
+    <textarea id="sentences">The cat sat quietly on the windowsill.
+A kitten napped in the afternoon sun.
+The stock market fell sharply today.
+Investors worried about rising interest rates.
+She booked a flight to Tokyo for spring.
+He is planning a trip to Japan next month.</textarea>
+    <div class="row" style="margin-top:14px; align-items:center;">
+      <button id="run">Generate &amp; plot</button>
+      <div id="status"></div>
+    </div>
+  </div>
+
+  <div class="panel" id="resultsPanel" style="display:none;">
+    <h2 class="section">2D projection</h2>
+    <div class="plot-panel">
+      <div id="plotHost"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+  </div>
+
+  <div class="panel" id="simPanel" style="display:none;">
+    <h2 class="section">Cosine similarity</h2>
+    <div id="simTable"></div>
+  </div>
+
+  <footer>
+    Requires Ollama running locally with an embedding model pulled, e.g. <code>ollama pull nomic-embed-text</code>.
+    If requests fail with a network or CORS error, start Ollama with cross-origin access enabled, e.g.
+    <code>OLLAMA_ORIGINS=* ollama serve</code>, and open this file through a local server (not <code>file://</code>) —
+    for example <code>python3 -m http.server</code> from this file's folder, then visit the printed localhost URL.
+  </footer>
+</div>
+
+<script>
+const COLORS = ['#2f5d5a','#b3552b','#4a6fa5','#8a5aa5','#c98a2b','#3f8f6b','#a13e5e','#5a6b8c','#8f6b3f','#6b8f3f'];
+
+function setStatus(msg, cls){
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = cls || '';
+}
+
+async function getEmbedding(endpoint, model, text){
+  const res = await fetch(endpoint.replace(/\/$/, '') + '/api/embeddings', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ model, prompt: text })
+  });
+  if(!res.ok){
+    const body = await res.text().catch(()=> '');
+    throw new Error(`Ollama returned ${res.status}: ${body || res.statusText}`);
+  }
+  const data = await res.json();
+  if(!data.embedding) throw new Error('No embedding field in response — check the model name.');
+  return data.embedding;
+}
+
+function dot(a,b){ let s=0; for(let i=0;i<a.length;i++) s+=a[i]*b[i]; return s; }
+function norm(a){ return Math.sqrt(dot(a,a)); }
+function cosineSim(a,b){ const n = norm(a)*norm(b); return n===0 ? 0 : dot(a,b)/n; }
+
+// --- Minimal PCA via power iteration (top 2 components) ---
+function pca2D(vectors){
+  const n = vectors.length;
+  const d = vectors[0].length;
+  const mean = new Array(d).fill(0);
+  for(const v of vectors) for(let i=0;i<d;i++) mean[i]+=v[i]/n;
+  const centered = vectors.map(v=>v.map((x,i)=>x-mean[i]));
+
+  const cov = new Float64Array(d*d);
+  for(let i=0;i<d;i++){
+    for(let j=i;j<d;j++){
+      let s=0;
+      for(let k=0;k<n;k++) s+=centered[k][i]*centered[k][j];
+      s/=n;
+      cov[i*d+j]=s; cov[j*d+i]=s;
+    }
+  }
+
+  function matVec(mat, vec){
+    const out = new Array(d).fill(0);
+    for(let i=0;i<d;i++){
+      let s=0; const base=i*d;
+      for(let j=0;j<d;j++) s+=mat[base+j]*vec[j];
+      out[i]=s;
+    }
+    return out;
+  }
+  function normalize(v){
+    const nn = Math.sqrt(v.reduce((a,b)=>a+b*b,0)) || 1;
+    return v.map(x=>x/nn);
+  }
+  function powerIteration(mat, iters){
+    let v = new Array(d).fill(0).map(()=>Math.random()-0.5);
+    v = normalize(v);
+    for(let it=0; it<iters; it++){ v = normalize(matVec(mat, v)); }
+    const mv = matVec(mat, v);
+    const lambda = v.reduce((a,b,i)=>a+b*mv[i], 0);
+    return { vector: v, value: lambda };
+  }
+
+  const iters = d > 2000 ? 40 : 80;
+  const { vector: v1, value: lambda1 } = powerIteration(cov, iters);
+  const cov2 = new Float64Array(d*d);
+  for(let i=0;i<d;i++) for(let j=0;j<d;j++) cov2[i*d+j] = cov[i*d+j] - lambda1*v1[i]*v1[j];
+  const { vector: v2 } = powerIteration(cov2, iters);
+
+  return centered.map(vec=>{
+    const x = vec.reduce((a,b,i)=>a+b*v1[i], 0);
+    const y = vec.reduce((a,b,i)=>a+b*v2[i], 0);
+    return [x, y];
+  });
+}
+
+function renderPlot(points, sentences){
+  const W = 640, H = 440, PAD = 40;
+  const xs = points.map(p=>p[0]), ys = points.map(p=>p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const spanX = (maxX - minX) || 1, spanY = (maxY - minY) || 1;
+
+  const sx = x => PAD + ((x - minX) / spanX) * (W - 2*PAD);
+  const sy = y => H - PAD - ((y - minY) / spanY) * (H - 2*PAD);
+
+  let gridLines = '';
+  for(let i=0;i<=8;i++){
+    const gx = PAD + i*(W-2*PAD)/8;
+    const gy = PAD + i*(H-2*PAD)/8;
+    gridLines += `<line x1="${gx}" y1="${PAD}" x2="${gx}" y2="${H-PAD}" stroke="#e4e2d8" stroke-width="1"/>`;
+    gridLines += `<line x1="${PAD}" y1="${gy}" x2="${W-PAD}" y2="${gy}" stroke="#e4e2d8" stroke-width="1"/>`;
+  }
+
+  let points_svg = '';
+  points.forEach((p, i)=>{
+    const cx = sx(p[0]), cy = sy(p[1]);
+    const color = COLORS[i % COLORS.length];
+    const label = sentences[i].length > 28 ? sentences[i].slice(0,26)+'…' : sentences[i];
+    points_svg += `
+      <g>
+        <circle cx="${cx}" cy="${cy}" r="7" fill="${color}" fill-opacity="0.85" stroke="#fff" stroke-width="1.5">
+          <title>${escapeXml(sentences[i])}</title>
+        </circle>
+        <text x="${cx+10}" y="${cy+4}" font-size="11" fill="#1c2321" font-family="monospace">${i+1}. ${escapeXml(label)}</text>
+      </g>`;
+  });
+
+  document.getElementById('plotHost').innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+      ${gridLines}
+      <line x1="${PAD}" y1="${H-PAD}" x2="${W-PAD}" y2="${H-PAD}" stroke="#b9b7ad" stroke-width="1.5"/>
+      <line x1="${PAD}" y1="${PAD}" x2="${PAD}" y2="${H-PAD}" stroke="#b9b7ad" stroke-width="1.5"/>
+      <text x="${W/2}" y="${H-10}" font-size="10" fill="#6b6a63" text-anchor="middle" font-family="monospace">principal component 1</text>
+      <text x="12" y="${H/2}" font-size="10" fill="#6b6a63" text-anchor="middle" font-family="monospace" transform="rotate(-90 12 ${H/2})">principal component 2</text>
+      ${points_svg}
+    </svg>`;
+
+  const legend = sentences.map((s, i)=>`
+    <div class="legend-item">
+      <span class="legend-dot" style="background:${COLORS[i % COLORS.length]}"></span>
+      <span class="legend-text"><span class="legend-idx">${i+1}.</span>${escapeXml(s)}</span>
+    </div>`).join('');
+  document.getElementById('legend').innerHTML = legend;
+}
+
+function renderSimTable(vectors, sentences){
+  const n = vectors.length;
+  let html = '<table class="sim"><thead><tr><th></th>';
+  for(let i=0;i<n;i++) html += `<th>${i+1}</th>`;
+  html += '</tr></thead><tbody>';
+  for(let i=0;i<n;i++){
+    html += `<tr><th>${i+1}</th>`;
+    for(let j=0;j<n;j++){
+      if(i===j){ html += `<td class="diag">1.00</td>`; continue; }
+      const s = cosineSim(vectors[i], vectors[j]);
+      const bg = s > 0.7 ? '#dcebe4' : s > 0.4 ? '#f2eedb' : '#f7e6de';
+      html += `<td style="background:${bg}">${s.toFixed(2)}</td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody></table>';
+  document.getElementById('simTable').innerHTML = html;
+}
+
+function escapeXml(s){
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+document.getElementById('run').addEventListener('click', async ()=>{
+  const endpoint = document.getElementById('endpoint').value.trim();
+  const model = document.getElementById('model').value.trim();
+  const sentences = document.getElementById('sentences').value
+    .split('\n').map(s=>s.trim()).filter(Boolean);
+
+  if(sentences.length < 3){
+    setStatus('Enter at least 3 sentences for a meaningful 2D layout.', 'err');
+    return;
+  }
+
+  const btn = document.getElementById('run');
+  btn.disabled = true;
+  document.getElementById('resultsPanel').style.display = 'none';
+  document.getElementById('simPanel').style.display = 'none';
+
+  try{
+    const vectors = [];
+    for(let i=0;i<sentences.length;i++){
+      setStatus(`Embedding sentence ${i+1} of ${sentences.length}…`);
+      const emb = await getEmbedding(endpoint, model, sentences[i]);
+      vectors.push(emb);
+    }
+    setStatus('Projecting to 2D…');
+    const points = pca2D(vectors);
+
+    renderPlot(points, sentences);
+    renderSimTable(vectors, sentences);
+    document.getElementById('resultsPanel').style.display = 'block';
+    document.getElementById('simPanel').style.display = 'block';
+    setStatus(`Done — ${sentences.length} sentences embedded (dim ${vectors[0].length}) and projected.`, 'ok');
+  }catch(err){
+    console.error(err);
+    setStatus('Error: ' + err.message + ' — is Ollama running and CORS-enabled?', 'err');
+  }finally{
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
